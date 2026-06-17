@@ -68,6 +68,17 @@ class Device(str, Enum):
     X = "x"  # 1872x1404, 4-bit (16 grey levels)
 
 
+class DataField(str, Enum):
+    """Which environmental reading fills the top-left metric box.
+
+    The 2x2 metric grid has room for one air/sun reading; this toggles between
+    the air-quality index and the UV index (both sourced from Open-Meteo).
+    """
+
+    AQI = "aqi"  # US EPA Air Quality Index
+    UV = "uv"  # UV index (0-11+)
+
+
 # Each device preset expands to (width, height, bit_depth).  When a device is
 # configured it overrides any individually-set width/height/bit_depth.
 DEVICE_SPECS: dict[Device, tuple[int, int, int]] = {
@@ -246,6 +257,9 @@ DEFAULT_OUTPUT_DIR = Path("images")
 # key-less Open-Meteo Air Quality API (see aqi.py); a custom URL overrides it.
 DEFAULT_AQI_PROVIDER = "open-meteo"
 DEFAULT_AQI_URL = ""
+# Which reading occupies the top-left metric box (see DataField).  Defaults to
+# AQI; set to ``uv`` to show the UV index (also from Open-Meteo) instead.
+DEFAULT_DATA_FIELD = DataField.AQI
 # Default webhook URL for --webhook; empty means one must be given on the CLI.
 DEFAULT_WEBHOOK_URL = ""
 # Web server bind address.  Defaults to all interfaces (LAN appliance); set to
@@ -358,6 +372,12 @@ class Settings:
     aqi_url: str = field(
         default_factory=lambda: _env_url("TRMNL_AQI_URL", DEFAULT_AQI_URL)
     )
+    # Which environmental reading the top-left metric box shows: ``aqi`` (default)
+    # or ``uv``.  See DataField and aqi.py; the choice also affects which value
+    # is fetched (so it is part of cache_tag).
+    data_field: DataField = field(
+        default_factory=lambda: _env_enum("TRMNL_DATA_FIELD", DataField, DEFAULT_DATA_FIELD)
+    )
     # Default destination for ``--webhook`` when no URL is given on the CLI.
     webhook_url: str = field(
         default_factory=lambda: _env_url("TRMNL_WEBHOOK_URL", DEFAULT_WEBHOOK_URL)
@@ -394,10 +414,11 @@ class Settings:
 
         Combines the coordinates with the panel geometry and the display options
         that change the rendered pixels:
-        ``<lat>_<lon>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>``
-        (theme, units, time format).  Including every option that affects the
-        output means renders made close together in time for different
-        devices/settings do not collide or serve each other from the cache.
+        ``<lat>_<lon>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<aqi|uv>``
+        (theme, units, time format, data field).  Including every option that
+        affects the output means renders made close together in time for
+        different devices/settings do not collide or serve each other from the
+        cache.
         """
         # Compare by ``.value`` (not enum identity) so the codes are stable even
         # if the enum classes are re-imported/reloaded.
@@ -405,7 +426,7 @@ class Settings:
         units = "m" if self.units.value == Units.METRIC.value else "i"
         return (f"{self.coord_tag}"
                 f"_{self.width}_{self.height}_{self.bit_depth}"
-                f"_{theme}_{units}_{self.time_format.value}")
+                f"_{theme}_{units}_{self.time_format.value}_{self.data_field.value}")
 
     @property
     def _coords(self) -> str:

@@ -32,7 +32,7 @@ forecast hour as a fallback.
 
 - **Python 3.10+**
 - **[uv](https://docs.astral.sh/uv/)** *or* plain **`pip`** (both shown below)
-- Outbound HTTPS to `forecast.weather.gov` (live runs) and, for AQI,
+- Outbound HTTPS to `forecast.weather.gov` (live runs) and, for AQI/UV,
   `air-quality-api.open-meteo.com`
 
 Fonts (Inter + DejaVu) are vendored in the package — no system fonts required.
@@ -212,6 +212,7 @@ uv run trmnl-nws-weather --once --output-dir /path/to/out
 | `--units {imperial,metric}` | Override unit system |
 | `--theme {light,dark}` | Override theme |
 | `--time-format {12,24}` | Override time format |
+| `--data-field {aqi,uv}` | Top-left metric box: air quality index (default) or UV index |
 | `--device {og,x}` | Panel preset (TRMNL OG or X); overrides `--width`/`--height`/`--bit-depth` |
 | `--width INT` | Panel width in px, 200..4000 (default 800) |
 | `--height INT` | Panel height in px, 200..4000 (default 480) |
@@ -251,6 +252,7 @@ warning and the default is used instead.
 | `TRMNL_TIME_FORMAT` | `12` | `12` or `24` | Time format, 12 or 24 hour |
 | `TRMNL_CLEANUP_AGE_SECONDS` | `21600` | 0 to 604800 | Age of files to delete (seconds) |
 | `TRMNL_OUTPUT_DIR` | `images` | any path | Output directory |
+| `TRMNL_DATA_FIELD` | `aqi` | `aqi` or `uv` | Top-left metric box: air quality index or UV index |
 | `TRMNL_AQI_PROVIDER` | `open-meteo` | `open-meteo` or `none` | AQI source: `open-meteo` (free, no key) or `none` |
 | `TRMNL_AQI_URL` | *(empty)* | `http`/`https` URL | Custom `{"aqi": N}` endpoint; overrides the provider |
 | `TRMNL_WEBHOOK_URL` | *(empty)* | `http`/`https` URL | Default URL for `--webhook` when none is given on the CLI |
@@ -266,6 +268,7 @@ warning and the default is used instead.
 | `--lon DEG` | Override longitude, decimal -180..180 (requires `--lat`) |
 | `--units {imperial,metric}` | Override unit system |
 | `--theme {light,dark}` | Override theme |
+| `--data-field {aqi,uv}` | Top-left metric box: air quality index (default) or UV index |
 | `--device {og,x}` | Panel preset; overrides `--width`/`--height`/`--bit-depth` |
 | `--width INT` | Panel width in px (200..4000) |
 | `--height INT` | Panel height in px (200..4000) |
@@ -304,6 +307,8 @@ TRMNL_LATITUDE=45.4318
 TRMNL_LONGITUDE=-122.3756
 TRMNL_UNITS=imperial
 TRMNL_THEME=light
+# Top-left metric box: aqi (default) or uv (UV index).
+TRMNL_DATA_FIELD=aqi
 # AQI: built-in free Open-Meteo by default; set a custom sensor URL if you have one.
 TRMNL_AQI_PROVIDER=open-meteo
 # TRMNL_AQI_URL=http://my-sensor.local/aqi
@@ -342,9 +347,22 @@ the content from the panel edge. Implementation detail: see `render._finalize` /
 > 2-bit panel, leave it at the default — the `og` preset and the defaults
 > already match that hardware.
 
-### Air Quality Index (AQI)
+### Top-left metric box: AQI or UV index
 
-The NWS feed has no air-quality data, so the AQI box is filled separately:
+The top-left metric box shows one environmental reading, chosen with
+`TRMNL_DATA_FIELD` (or `--data-field`):
+
+- **`aqi`** (default) — the US EPA Air Quality Index (see below).
+- **`uv`** — the current UV index (0–11+), fetched from the **no-API-key**
+  [Open-Meteo Air Quality API](https://open-meteo.com/en/docs/air-quality-api)
+  (`uv_index`) for your `TRMNL_LATITUDE`/`TRMNL_LONGITUDE`.
+
+Both are best-effort: a failure is logged, the box shows `--`, and the render
+proceeds.
+
+#### Air Quality Index (AQI)
+
+When `TRMNL_DATA_FIELD=aqi`, the box is filled separately from the NWS feed:
 
 - **`open-meteo`** (default) — the free, **no-API-key**
   [Open-Meteo Air Quality API](https://open-meteo.com/en/docs/air-quality-api),
@@ -352,8 +370,7 @@ The NWS feed has no air-quality data, so the AQI box is filled separately:
 - **`none`** — disable the lookup; the box shows `--`.
 - **Custom endpoint** — set `TRMNL_AQI_URL` to any URL returning JSON like
   `{"aqi": 42}` (e.g. a local sensor). When set it overrides
-  `TRMNL_AQI_PROVIDER`. AQI is best-effort: a failure is logged and the render
-  proceeds without it.
+  `TRMNL_AQI_PROVIDER`.
 
 ---
 
@@ -412,6 +429,7 @@ python -c "from PIL import Image; im=Image.open('images/<file>.png'); print(im.m
 | Webhook `HTTP 429` | TRMNL rate limit (12 uploads/hour) exceeded. Increase your schedule interval. |
 | Panel not updating after a `200` | Use **Force Refresh** in the TRMNL plugin settings; the device polls on its own cycle. |
 | AQI box shows `--` | AQI disabled (`TRMNL_AQI_PROVIDER=none`), the source was unreachable (logged), or the observation fetch failed. |
+| UV box shows `--` | `TRMNL_DATA_FIELD=uv` but Open-Meteo was unreachable (logged) or the observation fetch failed. Note a UV index of `0` at night is normal. |
 | `command not found: uv` | Install uv (<https://docs.astral.sh/uv/getting-started/installation/>) or use the pip path with `python -m trmnl_nws_weather`. |
 
 Run with `-v` for full debug logging (URLs, observed values, stack traces):

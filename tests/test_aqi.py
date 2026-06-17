@@ -63,3 +63,38 @@ def test_fetch_swallows_errors(monkeypatch):
     monkeypatch.setattr(aqi.nws, "fetch", boom)
     settings = replace(Settings(), aqi_provider="open-meteo", aqi_url="")
     assert aqi.fetch_aqi(settings) is None
+
+
+# --- UV index -------------------------------------------------------------
+
+def test_parse_open_meteo_uv():
+    raw = b'{"current": {"time": "2026-06-07T19:00", "uv_index": 7.48}}'
+    assert aqi._parse_open_meteo_uv(raw) == 7.5
+
+
+def test_parse_open_meteo_uv_missing():
+    assert aqi._parse_open_meteo_uv(b'{"current": {}}') is None
+    assert aqi._parse_open_meteo_uv(b'{}') is None
+
+
+def test_fetch_uv_uses_coordinates(monkeypatch):
+    captured = {}
+
+    def fake_fetch(url, **k):
+        captured["url"] = url
+        return b'{"current": {"uv_index": 5.0}}'
+
+    monkeypatch.setattr(aqi.nws, "fetch", fake_fetch)
+    settings = replace(Settings(), latitude=40.0404, longitude=-76.3042)
+    assert aqi.fetch_uv(settings) == 5.0
+    assert "uv_index" in captured["url"]
+    assert "latitude=40.0404" in captured["url"]
+    assert "longitude=-76.3042" in captured["url"]
+
+
+def test_fetch_uv_swallows_errors(monkeypatch):
+    def boom(*a, **k):
+        raise OSError("network down")
+
+    monkeypatch.setattr(aqi.nws, "fetch", boom)
+    assert aqi.fetch_uv(replace(Settings())) is None

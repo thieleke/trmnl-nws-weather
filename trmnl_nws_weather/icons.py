@@ -221,4 +221,7 @@ def glyph(name: str, size: int) -> Image.Image:
         r = s * 0.35
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=255, width=lw)
         draw.ellipse((cx - r * 0.2, cy - r * 0.2, cx + r * 0.2, cy + r * 0.2), fill=255)
+    elif name == "uv":
+        # A small rayed sun for the UV index.
+        _sun(draw, s * 0.5, s * 0.5, s * 0.22, lw)
     return img.resize((size, size), Image.LANCZOS)

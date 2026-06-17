@@ -29,7 +29,7 @@ from PIL.Image import Resampling
 from PIL import ImageDraw
 
 from . import icons, sun, units
-from .config import Settings, Theme
+from .config import DataField, Settings, Theme
 from .models import CurrentObservation, Forecast, HourPoint, effective_sky
 from .theme import Palette, font
 from .utils import SUPERSAMPLING_FACTOR, format_clock, format_day_hour_label, format_hour_label
@@ -406,9 +406,15 @@ def _current(c: _Canvas, forecast: Forecast, now: datetime, settings: Settings,
     c.text(((MARGIN + gx0) / 2, ty + 58), label, label_size, bold=True, anchor="mm")
 
     # --- Right half: 2x2 metric boxes ---
-    aqi_val = str(observation.aqi) if observation and observation.aqi is not None else "--"
+    # Top-left box toggles between air quality and UV index (Settings.data_field).
+    if settings.data_field is DataField.UV:
+        top_left = ("UV INDEX", _uv_text(observation), "uv")
+    else:
+        aqi_val = (str(observation.aqi)
+                   if observation and observation.aqi is not None else "--")
+        top_left = ("AQI", aqi_val + "   ", "aqi")
     boxes = {
-        (0, 0): ("AQI", aqi_val + "   ", "aqi"),
+        (0, 0): top_left,
         (1, 0): ("PRECIP CHANCE", _pop_text(cur), "droplet"),  # POP is forecast-only
         (0, 1): ("HUMIDITY", _pct(humidity), "humidity"),
         (1, 1): ("WIND", units.format_wind(wind, settings.units), "wind"),
@@ -430,6 +436,14 @@ def _current(c: _Canvas, forecast: Forecast, now: datetime, settings: Settings,
         c.paste_icon(gly, round(bx0 + 16), round(by0 + 14), fill=c.p.fg)
         c.text((bx0 + 40, by0 + 23), label, 13, anchor="lm", fill=c.p.muted)
         c.text(((bx0 + bx1) / 2, by0 + 48), value, 27, bold=True, anchor="mm")
+
+
+def _uv_text(observation: CurrentObservation | None) -> str:
+    """Format the UV index for display: integral values drop the ``.0``."""
+    uv = observation.uv_index if observation else None
+    if uv is None:
+        return "--"
+    return f"{uv:g}"
 
 
 def _pop_text(h: HourPoint) -> str:

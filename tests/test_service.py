@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from trmnl_nws_weather import service
-from trmnl_nws_weather.config import Device, Settings, Theme, TimeFormat, Units
+from trmnl_nws_weather.config import DataField, Device, Settings, Theme, TimeFormat, Units
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 SAMPLE_XML = DOCS / "MapClick.php.xml"
@@ -14,10 +14,10 @@ SAMPLE_JSON = DOCS / "MapClick.json"
 
 # img_<lat>_<lon>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<unix-ts>.png
 FILENAME_RE = re.compile(
-    r"^img_-?\d+\.\d{4}_-?\d+\.\d{4}_\d+_\d+_\d+_[ld]_[im]_(?:12|24)_\d+\.png$")
+    r"^img_-?\d+\.\d{4}_-?\d+\.\d{4}_\d+_\d+_\d+_[ld]_[im]_(?:12|24)_(?:aqi|uv)_\d+\.png$")
 
-# Default (OG, light, imperial, 12-hour) options fragment of the cache tag.
-OG_OPTS = "800_480_2_l_i_12"
+# Default (OG, light, imperial, 12-hour, AQI) options fragment of the cache tag.
+OG_OPTS = "800_480_2_l_i_12_aqi"
 
 
 def _settings(tmp_path) -> Settings:
@@ -174,11 +174,14 @@ def test_cache_tag_encodes_options():
     s = replace(Settings(), latitude=40.0404, longitude=-76.3042,
                 theme=Theme.LIGHT, units=Units.IMPERIAL,
                 time_format=TimeFormat.TWELVE_HOUR)
-    assert s.cache_tag.endswith("_800_480_2_l_i_12")
+    assert s.cache_tag.endswith("_800_480_2_l_i_12_aqi")
     dark_metric_24 = replace(s, theme=Theme.DARK, units=Units.METRIC,
                              time_format=TimeFormat.TWENTY_FOUR_HOUR)
-    assert dark_metric_24.cache_tag.endswith("_800_480_2_d_m_24")
-    assert replace(s, device=Device.X).cache_tag.endswith("_1872_1404_4_l_i_12")
+    assert dark_metric_24.cache_tag.endswith("_800_480_2_d_m_24_aqi")
+    assert replace(s, device=Device.X).cache_tag.endswith("_1872_1404_4_l_i_12_aqi")
+    # The data field appears as the final tag segment so AQI and UV renders do
+    # not collide in the cache.
+    assert replace(s, data_field=DataField.UV).cache_tag.endswith("_l_i_12_uv")
 
 
 def test_timestamp_parsing():

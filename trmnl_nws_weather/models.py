@@ -138,6 +138,7 @@ class CurrentObservation:
     weather_text: str
     sky: Sky
     aqi: int | None = None
+    uv_index: float | None = None
 
 
 @dataclass(slots=True)

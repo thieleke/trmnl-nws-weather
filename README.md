@@ -15,7 +15,7 @@ with changes such as:
 - A forecast graph which always shows the start/end time and temperature, as well as the low/high
 - Forecasted weather conditions are displayed below the graph
 - Forcast graph always has current time's next hour as first value, as a full 18 hours of data is shown
-- AQI (Air Quality Index) display
+- AQI (Air Quality Index) or UV index display (selectable via `--data-field`)
 - The forecast details are shown for 6 hour intervals, allowing a 2 day glanceable summary
 
 ![Example Image](docs/example.png)
@@ -30,7 +30,7 @@ with changes such as:
 - **Current conditions** - sourced from the latest observed conditions at
   the nearest station (falling back to the current forecast hour if the
   observation is unavailable). Left: large weather icon, temperature, and a
-  condition label; right: a 2 × 2 box grid showing AQI, Precipitation Chance (forecast
+  condition label; right: a 2 × 2 box grid showing AQI (or UV index), Precipitation Chance (forecast
   POP), observed Humidity, and observed Wind.
 - **Forecast strip** - Six 6-hourly forecast points starting from the next 6-hour boundary: time, icon + temperature, and
   precipitation chance. The chance is prefixed with the specific type when the
@@ -86,7 +86,7 @@ separates the content from the panel edge.
 
 The freely-licensed fonts are vendored in the package, so no system fonts are
 required and the only network access needed is outbound HTTPS to
-`forecast.weather.gov` (and, for AQI, `air-quality-api.open-meteo.com` or
+`forecast.weather.gov` (and, for AQI/UV, `air-quality-api.open-meteo.com` or a
 user-provided AQI data source).
 
 ## Install
@@ -206,6 +206,7 @@ slow the cache lookup), then anything older than `TRMNL_CLEANUP_AGE_SECONDS`
 | `--units {imperial,metric}` | Override the unit system |
 | `--theme {light,dark}` | Override the polarity |
 | `--time-format {12,24}` | Override the clock format |
+| `--data-field {aqi,uv}` | Top-left metric box: air quality index (default) or UV index |
 | `--device {og,x}` | Panel preset (TRMNL OG or X); overrides `--width`/`--height`/`--bit-depth` |
 | `--width INT` | Panel width in px, 200..4000 (default 800) |
 | `--height INT` | Panel height in px, 200..4000 (default 480) |
@@ -248,16 +249,28 @@ warning and the default is used instead.
 | `TRMNL_CACHE_SECONDS` | `900` | 0 to 86400 | Cache window for same coordinates + geometry + display options |
 | `TRMNL_CLEANUP_AGE_SECONDS` | `21600` | 0 to 604800 | Delete generated PNGs older than this |
 | `TRMNL_OUTPUT_DIR` | `images` | any path | Output directory |
+| `TRMNL_DATA_FIELD` | `aqi` | `aqi` or `uv` | Top-left metric box: air quality index or UV index |
 | `TRMNL_AQI_PROVIDER` | `open-meteo` | `open-meteo` or `none` | AQI source |
 | `TRMNL_AQI_URL` | *(empty)* | `http`/`https` URL | Custom AQI endpoint; overrides the provider |
 | `TRMNL_WEBHOOK_URL` | *(empty)* | `http`/`https` URL | Default URL for `--webhook` when none is given on the CLI |
 | `TRMNL_HOST_ADDRESS` | `0.0.0.0` | any host/IP | Web server bind address for `--webserver` (`0.0.0.0` = all interfaces, `127.0.0.1` = localhost only) |
 | `TRMNL_TRUST_PROXY_HEADERS` | `false` | `true` or `false` | Trust `X-Real-IP`/`X-Forwarded-For` for client-IP logging; enable only behind a trusted reverse proxy |
 
-### Air Quality Index (AQI)
+### Top-left metric box: AQI or UV index
 
-The NWS feed carries no air-quality data, so the AQI box is filled from a
-separate source:
+The top-left box of the metric grid shows one environmental reading, selected by
+`TRMNL_DATA_FIELD` (or `--data-field`):
+
+- **`aqi`** (default) - the US EPA Air Quality Index.
+- **`uv`** - the current UV index (0-11+), fetched from the
+  [Open-Meteo Air Quality API](https://open-meteo.com/en/docs/air-quality-api)
+  (`uv_index`) for your configured latitude/longitude. No API key required.
+
+The NWS feed carries neither value, so each is fetched separately.
+
+#### Air Quality Index (AQI)
+
+When `TRMNL_DATA_FIELD=aqi`, the box is filled from:
 
 - **`open-meteo`** (default) - the free, no-API-key
   [Open-Meteo Air Quality API](https://open-meteo.com/en/docs/air-quality-api).
@@ -283,8 +296,9 @@ https://forecast.weather.gov/MapClick.php?lat=<lat>&lon=<lon>&FcstType=json
 
 The JSON `currentobservation` block supplies the latest measured temperature,
 humidity, wind, and condition; `data.weather[1]` supplies the upcoming-period
-headline. AQI (the one value NWS does not provide) comes from Open-Meteo by
-default - see [Air Quality Index](#air-quality-index-aqi). Sample NWS responses
+headline. AQI and the UV index (values NWS does not provide) come from Open-Meteo
+- see [Top-left metric box: AQI or UV index](#top-left-metric-box-aqi-or-uv-index).
+Sample NWS responses
 are committed at `docs/MapClick.php.xml` and `docs/MapClick.json` for offline
 use:
 
@@ -307,7 +321,7 @@ python -m pytest
 trmnl_nws_weather/
   __init__.py      # package initialization
   __main__.py      # CLI entry point
-  aqi.py           # optional AQI lookup (Open-Meteo / custom URL)
+  aqi.py           # optional AQI + UV index lookup (Open-Meteo / custom URL)
   config.py        # settings (env-driven)
   icons.py         # procedurally drawn weather glyphs
   models.py        # forecast data models + Sky classification

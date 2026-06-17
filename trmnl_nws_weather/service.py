@@ -217,10 +217,14 @@ def render_once(settings: Settings, *, xml_path: Path | None = None,
         except Exception:  # noqa: BLE001
             log.warning("Observation fetch failed; using forecast hour", exc_info=True)
 
-        # AQI is an optional, best-effort overlay on the observation (aqi.py
-        # logs and swallows its own failures).
+        # The top-left metric box shows either AQI or the UV index; fetch only
+        # the configured one.  Both are optional, best-effort overlays on the
+        # observation (aqi.py logs and swallows its own failures).
         if observation is not None:
-            observation.aqi = aqi.fetch_aqi(settings)
+            if settings.data_field is config.DataField.UV:
+                observation.uv_index = aqi.fetch_uv(settings)
+            else:
+                observation.aqi = aqi.fetch_aqi(settings)
 
     if observation is not None:
         log.info("Observed: %s, %s°F at %s",

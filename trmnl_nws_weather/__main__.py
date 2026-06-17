@@ -29,7 +29,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 
 from . import config
-from .config import Settings, Theme, TimeFormat, Units
+from .config import DataField, Settings, Theme, TimeFormat, Units
 from .service import render_once, run_forever, run_webserver, upload_to_webhook
 from . import validate as _validate
 
@@ -79,6 +79,10 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="override theme (light|dark)")
     parser.add_argument("--time-format", choices=[f.value for f in TimeFormat], default=None,
                         help="override time format (12|24)")
+    parser.add_argument("--data-field", type=str.lower,
+                        choices=[d.value for d in DataField], default=None,
+                        help="reading shown in the top-left metric box: "
+                             "aqi (air quality, default) | uv (UV index)")
     parser.add_argument("--device", type=str.lower,
                         choices=[d.value for d in config.Device], default=None,
                         help="hardware preset: og (TRMNL OG, 800x480 2-bit) | "
@@ -127,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
         overrides["theme"] = Theme(args.theme)
     if args.time_format:
         overrides["time_format"] = TimeFormat(args.time_format)
+    if args.data_field:
+        overrides["data_field"] = DataField(args.data_field)
     if args.output_dir:
         overrides["output_dir"] = args.output_dir
     if args.host is not None:

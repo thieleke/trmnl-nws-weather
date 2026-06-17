@@ -74,6 +74,38 @@ def test_host_overrides_bind_address(monkeypatch):
     assert captured == {"bind_address": "127.0.0.1", "port": 9999}
 
 
+def test_data_field_defaults_to_none():
+    args = _build_parser().parse_args([])
+    assert args.data_field is None
+
+
+def test_parser_accepts_data_field():
+    args = _build_parser().parse_args(["--data-field", "UV"])  # case-insensitive
+    assert args.data_field == "uv"
+
+
+def test_data_field_rejects_unknown():
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["--data-field", "pollen"])
+
+
+def test_data_field_overrides_settings(monkeypatch):
+    # --data-field should reach render_once via Settings.data_field.
+    from trmnl_nws_weather import __main__ as cli
+    from trmnl_nws_weather.config import DataField
+
+    captured = {}
+
+    def fake_render_once(settings, **kwargs):
+        captured["data_field"] = settings.data_field
+        return {"filename": "x.png", "cached": False, "description": "x"}
+
+    monkeypatch.setattr(cli, "render_once", fake_render_once)
+    rc = cli.main(["--once", "--data-field", "uv"])
+    assert rc == 0
+    assert captured["data_field"] is DataField.UV
+
+
 def test_url_coordinates_padded_to_four_places():
     from dataclasses import replace
     from trmnl_nws_weather.config import Settings, _format_coordinate

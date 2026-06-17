@@ -282,6 +282,22 @@ class TestSettingsValidation:
             settings = config_mod.Settings()
         assert settings.units == config_mod.DEFAULT_UNITS
 
+    def test_data_field_from_env(self):
+        import importlib
+        import trmnl_nws_weather.config as config_mod
+        with patch.dict(os.environ, {"TRMNL_DATA_FIELD": "uv"}):
+            importlib.reload(config_mod)
+            settings = config_mod.Settings()
+        assert settings.data_field == config_mod.DataField.UV
+
+    def test_invalid_data_field_falls_back(self, caplog):
+        import importlib
+        import trmnl_nws_weather.config as config_mod
+        with patch.dict(os.environ, {"TRMNL_DATA_FIELD": "pollen"}):
+            importlib.reload(config_mod)
+            settings = config_mod.Settings()
+        assert settings.data_field == config_mod.DEFAULT_DATA_FIELD
+
     def test_invalid_aqi_url_falls_back(self, caplog):
         import importlib
         import trmnl_nws_weather.config as config_mod
