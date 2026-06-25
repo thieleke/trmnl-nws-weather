@@ -23,13 +23,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import urllib.error
 from dataclasses import replace
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 
 from . import config
-from .config import DataField, Settings, Theme, TimeFormat, Units
+from .config import DataField, Provider, Settings, Theme, TimeFormat, Units
 from .service import render_once, run_forever, run_webserver, upload_to_webhook
 from . import validate as _validate
 
@@ -73,6 +74,10 @@ def _build_parser() -> argparse.ArgumentParser:
                         type=_coordinate(Decimal(-180), Decimal(180), "longitude"),
                         default=None,
                         help="override longitude, decimal -180..180 (requires --lat)")
+    parser.add_argument("--provider", type=str.lower,
+                        choices=[p.value for p in Provider], default=None,
+                        help="weather data provider: nws (National Weather "
+                             "Service, US only; default) | open-meteo (global)")
     parser.add_argument("--units", choices=[u.value for u in Units], default=None,
                         help="override unit system (imperial|metric)")
     parser.add_argument("--theme", choices=[t.value for t in Theme], default=None,
@@ -116,6 +121,48 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_provider(args, settings: Settings, lat: float, lon: float) -> Provider:
+    """Pick the weather provider for the effective coordinates.
+
+    An explicit choice -- ``--provider`` or ``TRMNL_PROVIDER`` -- is honoured as
+    given.  Otherwise the default NWS provider is auto-switched to the global
+    Open-Meteo provider when the point falls outside NWS coverage (US and
+    territories), so locations elsewhere just work without a flag.
+    """
+    if args.provider:
+        return Provider(args.provider)
+    explicit_env = "TRMNL_PROVIDER" in os.environ
+    if (not explicit_env and settings.provider is Provider.NWS
+            and not config.is_us_coverage(lat, lon)):
+        logging.info(
+            "Point %s, %s is outside NWS coverage; using the Open-Meteo "
+            "provider (override with --provider/TRMNL_PROVIDER).", lat, lon)
+        return Provider.OPEN_METEO
+    return settings.provider
+
+
+def _log_fetch_error(exc: urllib.error.URLError, settings: Settings) -> None:
+    """Log a provider-aware forecast-fetch failure.
+
+    The NWS-only "outside coverage" hint is shown just for the NWS provider,
+    since Open-Meteo has global coverage; the message otherwise names whichever
+    provider was in use.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        if settings.provider is Provider.NWS:
+            logging.error(
+                "NWS request failed (HTTP %s) for %s, %s - the point may be "
+                "outside NWS coverage (US and territories).",
+                exc.code, settings.latitude, settings.longitude)
+        else:
+            logging.error("%s request failed (HTTP %s) for %s, %s.",
+                          settings.provider.value, exc.code,
+                          settings.latitude, settings.longitude)
+    else:
+        logging.error("Could not reach the %s API: %s",
+                      settings.provider.value, exc.reason)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     logging.basicConfig(
@@ -125,8 +172,6 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings()  # load from env vars and defaults
     overrides = {}
-    if args.units:
-        overrides["units"] = Units(args.units)
     if args.theme:
         overrides["theme"] = Theme(args.theme)
     if args.time_format:
@@ -159,10 +204,28 @@ def main(argv: list[str] | None = None) -> int:
     if args.lat is not None and args.lon is not None:
         overrides["latitude"] = args.lat
         overrides["longitude"] = args.lon
-    elif (args.lat is None) != (args.lon is None):
-        logging.warning(
-            "Both --lat and --lon are required to override the location; "
-            "using the default point %s, %s", settings.latitude, settings.longitude)
+        lat, lon = args.lat, args.lon
+    else:
+        if (args.lat is None) != (args.lon is None):
+            logging.warning(
+                "Both --lat and --lon are required to override the location; "
+                "using the default point %s, %s", settings.latitude, settings.longitude)
+        lat, lon = settings.latitude, settings.longitude
+
+    # Resolve the provider against the *effective* coordinates, then default the
+    # units to match.  An explicit choice (--provider / TRMNL_PROVIDER) always
+    # wins; otherwise the default NWS provider auto-switches to global Open-Meteo
+    # for points outside NWS coverage (US and territories).
+    provider = _resolve_provider(args, settings, lat, lon)
+    if provider is not settings.provider:
+        overrides["provider"] = provider
+    if args.units:
+        overrides["units"] = Units(args.units)
+    elif "TRMNL_UNITS" not in os.environ:
+        # No explicit unit choice: metric for Open-Meteo (a global, metric-native
+        # source), imperial for NWS (US).
+        overrides["units"] = (Units.METRIC if provider is Provider.OPEN_METEO
+                              else Units.IMPERIAL)
 
     if overrides:
         settings = replace_settings(settings, **overrides)
@@ -186,13 +249,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             result = render_once(settings, xml_path=args.xml, obs_path=args.obs,
                                  use_cache=not args.no_cache)
-        except urllib.error.HTTPError as exc:
-            logging.error("NWS request failed (HTTP %s) for %s, %s - the point may "
-                          "be outside NWS coverage (US and territories).",
-                          exc.code, settings.latitude, settings.longitude)
-            return 1
         except urllib.error.URLError as exc:
-            logging.error("Could not reach the NWS API: %s", exc.reason)
+            _log_fetch_error(exc, settings)
             return 1
         image_path = settings.output_dir / result["filename"]
         try:
@@ -213,13 +271,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             result = render_once(settings, xml_path=args.xml, obs_path=args.obs,
                                  use_cache=not args.no_cache)
-        except urllib.error.HTTPError as exc:
-            logging.error("NWS request failed (HTTP %s) for %s, %s - the point may "
-                          "be outside NWS coverage (US and territories).",
-                          exc.code, settings.latitude, settings.longitude)
-            return 1
         except urllib.error.URLError as exc:
-            logging.error("Could not reach the NWS API: %s", exc.reason)
+            _log_fetch_error(exc, settings)
             return 1
         # Result (filename, cached, description) to stdout as JSON; logs go to stderr.
         print(json.dumps(result))

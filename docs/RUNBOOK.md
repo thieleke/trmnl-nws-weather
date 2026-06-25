@@ -12,19 +12,27 @@ design/layout details see [`../README.md`](../README.md).
 
 On each run the service:
 
-1. Checks the cache: if an image for the same coordinates, **panel geometry and
-   display options** was generated in the last 15 minutes, returns it (unless
-   `--no-cache`) and stops here.
-2. Fetches the NWS **digital DWML** hourly forecast for the configured point.
-3. Fetches the MapClick **JSON** current observation + worded forecast.
-4. Renders a monochrome PNG at the configured panel size and bit depth
+1. Checks the cache: if an image for the same coordinates, **provider, panel
+   geometry and display options** was generated in the last 15 minutes, returns
+   it (unless `--no-cache`) and stops here.
+2. Fetches the hourly forecast and current conditions from the configured
+   **provider** (`--provider` / `TRMNL_PROVIDER`):
+   - **NWS** (default, US only): the **digital DWML** hourly forecast plus the
+     MapClick **JSON** current observation + worded forecast (two requests).
+   - **Open-Meteo** (global): the **Forecast API**, which returns the hourly
+     forecast and the current conditions in a single request.
+
+   With the default `nws` provider, a point **outside NWS coverage** (US and
+   territories) automatically switches to Open-Meteo; an explicit `--provider` /
+   `TRMNL_PROVIDER` disables that.
+3. Renders a monochrome PNG at the configured panel size and bit depth
    (800×480, 2-bit / 4 grey levels by default; the TRMNL X is 1872×1404, 4-bit).
-5. Writes it to
-   `images/img_<lat>_<lon>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<unix-ts>.png`
+4. Writes it to
+   `images/img_<lat>_<lon>_<nws|om>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<aqi|uv>_<unix-ts>.png`
    and prints a JSON result.
 
-If the observation fetch fails, the render still succeeds using the current
-forecast hour as a fallback.
+If the observation/current-conditions fetch fails, the render still succeeds
+using the current forecast hour as a fallback.
 
 ---
 
@@ -32,7 +40,8 @@ forecast hour as a fallback.
 
 - **Python 3.10+**
 - **[uv](https://docs.astral.sh/uv/)** *or* plain **`pip`** (both shown below)
-- Outbound HTTPS to `forecast.weather.gov` (live runs) and, for AQI/UV,
+- Outbound HTTPS to the forecast provider — `forecast.weather.gov` (NWS) or
+  `api.open-meteo.com` (Open-Meteo) — and, for AQI/UV,
   `air-quality-api.open-meteo.com`
 
 Fonts (Inter + DejaVu) are vendored in the package — no system fonts required.
@@ -184,6 +193,9 @@ pull the image yourself.)
 ### 4e. Variations (units / theme / output location)
 
 ```bash
+# Open-Meteo provider (global coverage; defaults to metric units):
+uv run trmnl-nws-weather --once --provider open-meteo --lat 52.52 --lon 13.41
+
 # Metric units (°C, km/h):
 uv run trmnl-nws-weather --once --units metric
 
@@ -209,7 +221,8 @@ uv run trmnl-nws-weather --once --output-dir /path/to/out
 | `--obs PATH` | Load observation JSON from a file (pairs with `--xml`) |
 | `--lat DEG` | Override latitude, decimal -90..90 (requires `--lon`) |
 | `--lon DEG` | Override longitude, decimal -180..180 (requires `--lat`) |
-| `--units {imperial,metric}` | Override unit system |
+| `--provider {nws,open-meteo}` | Weather provider: NWS (US only, default) or Open-Meteo (global) |
+| `--units {imperial,metric}` | Override unit system (default: imperial for NWS, metric for Open-Meteo) |
 | `--theme {light,dark}` | Override theme |
 | `--time-format {12,24}` | Override time format |
 | `--data-field {aqi,uv}` | Top-left metric box: air quality index (default) or UV index |
@@ -236,9 +249,10 @@ warning and the default is used instead.
 
 | Env var | Default | Range / allowed | Purpose |
 | --- | --- | --- | --- |
+| `TRMNL_PROVIDER` | `nws` | `nws` or `open-meteo` | Weather provider: NWS (US only) or Open-Meteo (global). Unset/`nws`, a point outside NWS coverage auto-switches to Open-Meteo |
 | `TRMNL_LATITUDE` | `40.0404` | -90 to 90 | Forecast point latitude |
 | `TRMNL_LONGITUDE` | `-76.3042` | -180 to 180 | Forecast point longitude |
-| `TRMNL_UNITS` | `imperial` | `imperial` or `metric` | `imperial` (°F/mph) or `metric` (°C/km/h) |
+| `TRMNL_UNITS` | provider default | `imperial` or `metric` | `imperial` (°F/mph) or `metric` (°C/km/h). Unset, it follows the provider: imperial for NWS, metric for Open-Meteo |
 | `TRMNL_THEME` | `light` | `light` or `dark` | `light` (black on white) or `dark` |
 | `TRMNL_DEVICE` | *(empty)* | `og` or `x` | Panel preset; overrides the three values below |
 | `TRMNL_WIDTH` | `800` | 200 to 4000 | Panel width in px |
@@ -266,7 +280,8 @@ warning and the default is used instead.
 | `--obs PATH` | Load observation JSON from a file (pairs with `--xml`) |
 | `--lat DEG` | Override latitude, decimal -90..90 (requires `--lon`) |
 | `--lon DEG` | Override longitude, decimal -180..180 (requires `--lat`) |
-| `--units {imperial,metric}` | Override unit system |
+| `--provider {nws,open-meteo}` | Weather provider: NWS (US only, default) or Open-Meteo (global) |
+| `--units {imperial,metric}` | Override unit system (default: imperial for NWS, metric for Open-Meteo) |
 | `--theme {light,dark}` | Override theme |
 | `--data-field {aqi,uv}` | Top-left metric box: air quality index (default) or UV index |
 | `--device {og,x}` | Panel preset; overrides `--width`/`--height`/`--bit-depth` |
@@ -295,7 +310,10 @@ uv run trmnl-nws-weather --once
 
 `--lat` / `--lon` must be decimal degrees within range (-90..90 latitude,
 -180..180 longitude); invalid or out-of-range values are rejected with an error.
-The point must be within NWS coverage (United States and territories).
+With the default **NWS** provider the point must be within US coverage (United
+States and territories); a point elsewhere automatically switches to the global
+**Open-Meteo** provider (override or force with `--provider` /
+`TRMNL_PROVIDER`).
 
 **Persist settings with a `.env` file.** Copy [`.env.example`](../.env.example)
 to `.env` in the project root; it is loaded automatically on every run. A
@@ -377,14 +395,16 @@ When `TRMNL_DATA_FIELD=aqi`, the box is filled separately from the NWS feed:
 ## 6. Output format
 
 - **Path:**
-  `images/img_<lat>_<lon>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<unix-ts>.png` —
-  coordinates to 4 decimals, then the panel geometry, then the display options
-  (theme `l`/`d`, units `i`/`m`, time format `12`/`24`), then `unix-ts` =
-  generation time (seconds). E.g.
-  `img_40.0404_-76.3042_800_480_2_l_i_12_1780590454.png` (OG, light, imperial,
-  12-hour) or `img_40.0404_-76.3042_1872_1404_4_d_m_24_1780590454.png` (X, dark,
-  metric, 24-hour). Encoding every input that changes the pixels keeps renders
-  for different devices or settings from colliding or sharing a cache entry.
+  `images/img_<lat>_<lon>_<nws|om>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<aqi|uv>_<unix-ts>.png` —
+  coordinates to 4 decimals, then the provider (`nws`/`om`), the panel geometry,
+  the display options (theme `l`/`d`, units `i`/`m`, time format `12`/`24`, data
+  field `aqi`/`uv`), then `unix-ts` = generation time (seconds). E.g.
+  `img_40.0404_-76.3042_nws_800_480_2_l_i_12_aqi_1780590454.png` (NWS, OG, light,
+  imperial, 12-hour, AQI) or
+  `img_52.5200_13.4100_om_1872_1404_4_d_m_24_uv_1780590454.png` (Open-Meteo, X,
+  dark, metric, 24-hour, UV). Encoding every input that changes the pixels keeps
+  renders for different providers, devices or settings from colliding or sharing
+  a cache entry.
 - **Format:** PNG, palette mode, at the configured panel size and bit depth
   (800×480, **2-bit** / 4 grey levels by default; `--device x` → 1872×1404,
   **4-bit** / 16 levels), suitable for direct display on the TRMNL panel. A
@@ -392,8 +412,8 @@ When `TRMNL_DATA_FIELD=aqi`, the box is filled separately from the NWS feed:
   The location is stored in the PNG `Description` text chunk.
 - **Result:** the one-shot command prints JSON to stdout —
   `{"filename": "...", "cached": true|false, "description": "..."}`.
-- **Caching:** a request for the same coordinates, **panel geometry and display
-  options** within `TRMNL_CACHE_SECONDS` (default 900 s) returns the existing
+- **Caching:** a request for the same coordinates, **provider, panel geometry
+  and display options** within `TRMNL_CACHE_SECONDS` (default 900 s) returns the existing
   file with `"cached": true`. Every input that changes the output is in the
   cache key, so a render is never served for a request that would look different
   (an OG vs an X panel, light vs dark, etc.). Use `--no-cache` to force a fresh
@@ -422,7 +442,8 @@ python -c "from PIL import Image; im=Image.open('images/<file>.png'); print(im.m
 | `URLError` / timeout | Network/DNS issue. Retry; the service loop retries automatically each interval. |
 | Current conditions look like the forecast, not observed | Observation fetch failed (logged as a warning). The render fell back to the current forecast hour; re-run when connectivity returns. |
 | Graph is empty / flat | The forecast had fewer than two hourly points. Check the forecast URL returns `digitalDWML` data for the point. |
-| Wrong location in output | `TRMNL_LATITUDE` / `TRMNL_LONGITUDE` not set as intended, or point is outside NWS coverage. |
+| Wrong location in output | `TRMNL_LATITUDE` / `TRMNL_LONGITUDE` not set as intended, or (with the NWS provider) the point is outside US coverage. |
+| `HTTP 4xx` / no data for a non-US point | The NWS provider only covers the US and territories. A non-US point auto-switches to Open-Meteo unless you forced `--provider nws` / `TRMNL_PROVIDER=nws`; drop that to let it switch, or set `open-meteo` explicitly. |
 | Text/icons look blocky | Expected on a 2-bit panel: the render supersamples then quantises to the panel's grey ramp. For a panel that supports more levels, use `--device x` or a higher `--bit-depth`. |
 | Same image returned repeatedly (`"cached": true`) | A fresh image for those coordinates exists (within `TRMNL_CACHE_SECONDS`). Use `--no-cache` to force a render. |
 | Webhook `HTTP 422` | Image too large, wrong format, or corrupt — should not happen with the built-in PNG (tens of KB at any preset); check the webhook URL is the **Webhook Image** plugin's. |

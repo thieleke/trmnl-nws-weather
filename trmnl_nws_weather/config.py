@@ -68,6 +68,23 @@ class Device(str, Enum):
     X = "x"  # 1872x1404, 4-bit (16 grey levels)
 
 
+class Provider(str, Enum):
+    """Which upstream weather service supplies the forecast and observation.
+
+    ``nws`` (the default) uses the National Weather Service, which only covers
+    the US and its territories.  ``open-meteo`` uses the free, key-less,
+    globally-available Open-Meteo Forecast API (see :mod:`open_meteo`).
+    """
+
+    NWS = "nws"  # National Weather Service (US only)
+    OPEN_METEO = "open-meteo"  # Open-Meteo (global)
+
+    @property
+    def cache_code(self) -> str:
+        """Short stable code embedded in the cache tag / image filenames."""
+        return "om" if self.value == Provider.OPEN_METEO.value else "nws"
+
+
 class DataField(str, Enum):
     """Which environmental reading fills the top-left metric box.
 
@@ -226,12 +243,46 @@ def _env_enum(key: str, enum_class: type[_EnumT], default: _EnumT) -> _EnumT:
         return default
 
 
+# Approximate bounding boxes ``(lat_min, lat_max, lon_min, lon_max)`` covering
+# the National Weather Service forecast area: the contiguous US, Alaska (incl.
+# the Aleutians, which cross the antimeridian), Hawaii, Puerto Rico / US Virgin
+# Islands, Guam / the Northern Marianas, and American Samoa.  Used only to
+# auto-select the global Open-Meteo provider for points the NWS does not serve;
+# deliberately generous at the edges.
+_US_COVERAGE_BOXES: tuple[tuple[float, float, float, float], ...] = (
+    (24.5, 49.5, -125.0, -66.5),    # Contiguous US
+    (51.0, 72.0, -170.0, -129.0),   # Alaska (mainland + eastern Aleutians)
+    (51.0, 54.0, 172.0, 180.0),     # Western Aleutians (east of the antimeridian)
+    (18.0, 23.0, -161.0, -154.0),   # Hawaii
+    (17.5, 18.6, -68.0, -64.5),     # Puerto Rico & US Virgin Islands
+    (13.0, 21.0, 144.0, 146.5),     # Guam & Northern Mariana Islands
+    (-15.0, -13.5, -171.5, -168.0), # American Samoa
+)
+
+
+def is_us_coverage(latitude: float, longitude: float) -> bool:
+    """Return True when the point lies within the NWS forecast area.
+
+    A coarse bounding-box test over the CONUS, Alaska, Hawaii, and the US
+    territories.  It is intentionally approximate: it only gates the automatic
+    switch to the global Open-Meteo provider for clearly out-of-coverage points
+    (see :mod:`__main__`).  An explicit provider choice always wins over it.
+    """
+    return any(
+        lat_min <= latitude <= lat_max and lon_min <= longitude <= lon_max
+        for lat_min, lat_max, lon_min, lon_max in _US_COVERAGE_BOXES
+    )
+
+
 # -----------------------------------------------------------------------
 # Defaults
 # -----------------------------------------------------------------------
 
 DEFAULT_LATITUDE = 40.0404
 DEFAULT_LONGITUDE = -76.3042
+# Upstream weather provider.  NWS (US-only) is the default; Open-Meteo provides
+# global coverage (see Provider and the open_meteo module).
+DEFAULT_PROVIDER = Provider.NWS
 DEFAULT_UNITS = Units.IMPERIAL
 DEFAULT_THEME = Theme.LIGHT
 # Output panel geometry and grey-ramp bit depth.  The default matches the OG
@@ -286,6 +337,11 @@ class Settings:
     longitude: float = field(
         default_factory=lambda: _env_coordinate(
             "TRMNL_LONGITUDE", -180.0, 180.0, DEFAULT_LONGITUDE)
+    )
+    # Upstream forecast provider: ``nws`` (US-only, default) or ``open-meteo``
+    # (global).  Part of cache_tag so the two providers' renders never collide.
+    provider: Provider = field(
+        default_factory=lambda: _env_enum("TRMNL_PROVIDER", Provider, DEFAULT_PROVIDER)
     )
     units: Units = field(
         default_factory=lambda: _env_enum("TRMNL_UNITS", Units, DEFAULT_UNITS)
@@ -412,19 +468,19 @@ class Settings:
     def cache_tag(self) -> str:
         """The cache key embedded in generated image filenames.
 
-        Combines the coordinates with the panel geometry and the display options
-        that change the rendered pixels:
-        ``<lat>_<lon>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<aqi|uv>``
-        (theme, units, time format, data field).  Including every option that
-        affects the output means renders made close together in time for
-        different devices/settings do not collide or serve each other from the
-        cache.
+        Combines the coordinates and the upstream provider with the panel
+        geometry and the display options that change the rendered pixels:
+        ``<lat>_<lon>_<nws|om>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<aqi|uv>``
+        (provider, theme, units, time format, data field).  Including every
+        option that affects the output means renders made close together in time
+        for different devices/settings/providers do not collide or serve each
+        other from the cache.
         """
         # Compare by ``.value`` (not enum identity) so the codes are stable even
         # if the enum classes are re-imported/reloaded.
         theme = "d" if self.theme.value == Theme.DARK.value else "l"
         units = "m" if self.units.value == Units.METRIC.value else "i"
-        return (f"{self.coord_tag}"
+        return (f"{self.coord_tag}_{self.provider.cache_code}"
                 f"_{self.width}_{self.height}_{self.bit_depth}"
                 f"_{theme}_{units}_{self.time_format.value}_{self.data_field.value}")
 

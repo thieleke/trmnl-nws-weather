@@ -6,7 +6,8 @@ from pathlib import Path
 from PIL import Image
 
 from trmnl_nws_weather import service
-from trmnl_nws_weather.config import DataField, Device, Settings, Theme, TimeFormat, Units
+from trmnl_nws_weather.config import (
+    DataField, Device, Provider, Settings, Theme, TimeFormat, Units)
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 SAMPLE_XML = DOCS / "MapClick.php.xml"
@@ -14,7 +15,7 @@ SAMPLE_JSON = DOCS / "MapClick.json"
 
 # img_<lat>_<lon>_<width>_<height>_<bit_depth>_<l|d>_<i|m>_<12|24>_<unix-ts>.png
 FILENAME_RE = re.compile(
-    r"^img_-?\d+\.\d{4}_-?\d+\.\d{4}_\d+_\d+_\d+_[ld]_[im]_(?:12|24)_(?:aqi|uv)_\d+\.png$")
+    r"^img_-?\d+\.\d{4}_-?\d+\.\d{4}_(?:nws|om)_\d+_\d+_\d+_[ld]_[im]_(?:12|24)_(?:aqi|uv)_\d+\.png$")
 
 # Default (OG, light, imperial, 12-hour, AQI) options fragment of the cache tag.
 OG_OPTS = "800_480_2_l_i_12_aqi"
@@ -182,6 +183,10 @@ def test_cache_tag_encodes_options():
     # The data field appears as the final tag segment so AQI and UV renders do
     # not collide in the cache.
     assert replace(s, data_field=DataField.UV).cache_tag.endswith("_l_i_12_uv")
+    # The provider code sits just after the coordinates so NWS and Open-Meteo
+    # renders for the same point/geometry/options never collide in the cache.
+    assert "_nws_800_480_2_" in s.cache_tag
+    assert "_om_800_480_2_" in replace(s, provider=Provider.OPEN_METEO).cache_tag
 
 
 def test_timestamp_parsing():

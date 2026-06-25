@@ -27,9 +27,10 @@ from typing import TypedDict
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from . import aqi, nws, render
+from . import aqi, nws, open_meteo, render
 from . import config
 from .config import Settings
+from .models import CurrentObservation
 
 log = logging.getLogger("trmnl_nws_weather")
 
@@ -173,6 +174,19 @@ def _read_description(path: Path) -> str:
         return ""
 
 
+def _fetch_metric(settings: Settings, observation: CurrentObservation) -> None:
+    """Overlay the configured top-left metric (AQI or UV) onto ``observation``.
+
+    The box shows either the air-quality index or the UV index; only the
+    configured one is fetched.  Both are optional, best-effort overlays (aqi.py
+    logs and swallows its own failures), so neither blocks a render.
+    """
+    if settings.data_field is config.DataField.UV:
+        observation.uv_index = aqi.fetch_uv(settings)
+    else:
+        observation.aqi = aqi.fetch_aqi(settings)
+
+
 def render_once(settings: Settings, *, xml_path: Path | None = None,
                 obs_path: Path | None = None, use_cache: bool = True) -> RenderResult:
     """Render (or serve from cache) a single image.
@@ -203,6 +217,14 @@ def render_once(settings: Settings, *, xml_path: Path | None = None,
             obs_bytes = obs_path.read_bytes()
             observation = nws.parse_observation(obs_bytes)
             headline = nws.parse_headline(obs_bytes)
+    elif settings.provider is config.Provider.OPEN_METEO:
+        # Open-Meteo returns the hourly forecast and the current conditions in a
+        # single request, so there is no separate observation fetch.  A failure
+        # to parse the current block yields ``observation=None`` (handled inside
+        # open_meteo.parse); the renderer then falls back to the forecast hour.
+        forecast, observation = open_meteo.load(settings)
+        if observation is not None:
+            _fetch_metric(settings, observation)
     else:
         log.info("Fetching forecast: %s", settings.forecast_url)
         forecast = nws.load(settings.forecast_url)
@@ -217,14 +239,8 @@ def render_once(settings: Settings, *, xml_path: Path | None = None,
         except Exception:  # noqa: BLE001
             log.warning("Observation fetch failed; using forecast hour", exc_info=True)
 
-        # The top-left metric box shows either AQI or the UV index; fetch only
-        # the configured one.  Both are optional, best-effort overlays on the
-        # observation (aqi.py logs and swallows its own failures).
         if observation is not None:
-            if settings.data_field is config.DataField.UV:
-                observation.uv_index = aqi.fetch_uv(settings)
-            else:
-                observation.aqi = aqi.fetch_aqi(settings)
+            _fetch_metric(settings, observation)
 
     if observation is not None:
         log.info("Observed: %s, %s°F at %s",

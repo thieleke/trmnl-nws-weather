@@ -4,13 +4,14 @@ A Python service that renders a weather display PNG for a TRMNL e-ink panel. It
 defaults to the TRMNL OG model (800 × 480, 2-bit / 4 grey levels) and also
 supports the TRMNL X model (1872 × 1404, 4-bit / 16 grey levels) — or any custom
 panel size and bit depth (see [Panel size and bit depth](#panel-size-and-bit-depth)).
-It periodically fetches the National Weather Service digital DWML forecast,
-parses it, and writes a high-quality timestamped image.
+It periodically fetches the forecast from the National Weather Service (the
+default) or [Open-Meteo](https://open-meteo.com) for worldwide coverage, parses
+it, and writes a high-quality timestamped image.
 
 *Strongly* inspired by the layout of [Today: Beautiful Weather](https://trmnl.com/recipes/270447)
 with changes such as:
 
-- Utilizes the National Weather Service weather data (and therefore US-only, at the moment)
+- Utilizes National Weather Service data (US only) or Open-Meteo (global) via `--provider`
 - A larger day / date in the header
 - A forecast graph which always shows the start/end time and temperature, as well as the low/high
 - Forecasted weather conditions are displayed below the graph
@@ -85,9 +86,10 @@ separates the content from the panel edge.
 - Dependencies: `Pillow`, `defusedxml`, `python-dotenv`
 
 The freely-licensed fonts are vendored in the package, so no system fonts are
-required and the only network access needed is outbound HTTPS to
-`forecast.weather.gov` (and, for AQI/UV, `air-quality-api.open-meteo.com` or a
-user-provided AQI data source).
+required and the only network access needed is outbound HTTPS to the forecast
+provider (`forecast.weather.gov` for NWS, or `api.open-meteo.com` for
+Open-Meteo) and, for AQI/UV, `air-quality-api.open-meteo.com` or a user-provided
+AQI data source.
 
 ## Install
 
@@ -203,6 +205,7 @@ slow the cache lookup), then anything older than `TRMNL_CLEANUP_AGE_SECONDS`
 | `--obs PATH` | Load observation JSON from a file (pairs with `--xml`) |
 | `--lat DEG` | Override latitude, decimal -90..90 (requires `--lon`; truncated to 4 digits) |
 | `--lon DEG` | Override longitude, decimal -180..180 (requires `--lat`; truncated to 4 digits) |
+| `--provider {nws,open-meteo}` | Weather data provider: NWS (US only, default) or Open-Meteo (global) |
 | `--units {imperial,metric}` | Override the unit system |
 | `--theme {light,dark}` | Override the polarity |
 | `--time-format {12,24}` | Override the clock format |
@@ -233,9 +236,10 @@ warning and the default is used instead.
 
 | Variable | Default | Range / allowed | Meaning |
 | --- | --- | --- | --- |
+| `TRMNL_PROVIDER` | `nws` | `nws` or `open-meteo` | Weather provider: NWS (US only) or Open-Meteo (global). Unset/`nws`, a point outside NWS coverage auto-switches to Open-Meteo |
 | `TRMNL_LATITUDE` | `40.0404` | -90 to 90 | Forecast point latitude |
 | `TRMNL_LONGITUDE` | `-76.3042` | -180 to 180 | Forecast point longitude |
-| `TRMNL_UNITS` | `imperial` | `imperial` or `metric` | Unit system |
+| `TRMNL_UNITS` | provider default | `imperial` or `metric` | Unit system. Unset, it tracks the provider: imperial for NWS, metric for Open-Meteo |
 | `TRMNL_THEME` | `light` | `light` or `dark` | Light/dark mode |
 | `TRMNL_TIME_FORMAT` | `12` | `12` or `24` | Clock format |
 | `TRMNL_DEVICE` | *(empty)* | `og` or `x` | Panel preset; overrides the three values below |
@@ -283,6 +287,11 @@ When `TRMNL_DATA_FIELD=aqi`, the box is filled from:
 
 ## Data source
 
+The forecast and current conditions come from one of two providers, selected
+with `--provider` / `TRMNL_PROVIDER`.
+
+### NWS (default)
+
 National Weather Service MapClick, two endpoints for the same point (US and
 territories only - the NWS does not cover locations outside its area):
 
@@ -296,15 +305,40 @@ https://forecast.weather.gov/MapClick.php?lat=<lat>&lon=<lon>&FcstType=json
 
 The JSON `currentobservation` block supplies the latest measured temperature,
 humidity, wind, and condition; `data.weather[1]` supplies the upcoming-period
-headline. AQI and the UV index (values NWS does not provide) come from Open-Meteo
-- see [Top-left metric box: AQI or UV index](#top-left-metric-box-aqi-or-uv-index).
-Sample NWS responses
-are committed at `docs/MapClick.php.xml` and `docs/MapClick.json` for offline
-use:
+headline. Sample NWS responses are committed at `docs/MapClick.php.xml` and
+`docs/MapClick.json` for offline use:
 
 ```bash
 uv run trmnl-nws-weather --once --xml docs/MapClick.php.xml --obs docs/MapClick.json
 ```
+
+### Open-Meteo (global)
+
+[Open-Meteo](https://open-meteo.com) is a free, no-API-key forecast service with
+worldwide coverage - use it for points outside NWS's area:
+
+```bash
+uv run trmnl-nws-weather --once --provider open-meteo --lat 52.52 --lon 13.41
+```
+
+**Auto-switch:** you usually don't even need the flag. When the provider is left
+at its `nws` default and the configured point falls outside NWS coverage (a
+coarse US/territories bounding-box check), the tool automatically switches to
+Open-Meteo. Setting `--provider` / `TRMNL_PROVIDER` explicitly disables the
+auto-switch (so `--provider nws` forces NWS everywhere).
+
+A single request to the [Forecast API](https://open-meteo.com/en/docs) returns
+both the hourly forecast and the current conditions, so it drives the same
+graph, forecast strip, and current-conditions display. Selecting Open-Meteo also
+makes **metric** the default unit system (NWS defaults to imperial); pass
+`--units` / `TRMNL_UNITS` to force either. Internally, values are always fetched
+in the renderer's native units (Fahrenheit, mph, inches) and converted to metric
+at render time; the WMO `weather_code` is mapped to the icon set, and day/night
+is computed locally from the sun's position.
+
+In both cases, AQI and the UV index (which neither provider includes in the main
+forecast) come from Open-Meteo - see
+[Top-left metric box: AQI or UV index](#top-left-metric-box-aqi-or-uv-index).
 
 ## Development
 
@@ -323,6 +357,7 @@ trmnl_nws_weather/
   __main__.py      # CLI entry point
   aqi.py           # optional AQI + UV index lookup (Open-Meteo / custom URL)
   config.py        # settings (env-driven)
+  open_meteo.py    # Open-Meteo forecast provider (global; --provider open-meteo)
   icons.py         # procedurally drawn weather glyphs
   models.py        # forecast data models + Sky classification
   nws.py           # fetch + parse digital DWML
